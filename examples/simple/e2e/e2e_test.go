@@ -87,35 +87,52 @@ func TestSimpleCertificate(t *testing.T) {
 		},
 	}
 
-	certificate := cmgen.Certificate(
-		"test-cert",
-		cmgen.SetCertificateNamespace(namespace),
-		cmgen.SetCertificateCommonName("test.com"),
-		cmgen.SetCertificateSecretName("aaaaaaaa"),
-		cmgen.SetCertificateIssuer(v1.IssuerReference{
-			Group: "testing.cert-manager.io",
-			Kind:  "SimpleIssuer",
-			Name:  issuer.Name,
-		}),
-	)
-
 	err = kubeClient.Create(t.Context(), issuer)
 	require.NoError(t, err)
 
-	err = kubeClient.Create(t.Context(), certificate)
-	require.NoError(t, err)
+	// The Certificates have no usages, so each CSR encodes cert-manager's
+	// default key usages for its key algorithm.
+	tests := []struct {
+		name      string
+		modifiers []cmgen.CertificateModifier
+	}{
+		{name: "default"},
+		{name: "ecdsa", modifiers: []cmgen.CertificateModifier{cmgen.SetCertificateKeyAlgorithm(cmapi.ECDSAKeyAlgorithm)}},
+		{name: "ed25519", modifiers: []cmgen.CertificateModifier{cmgen.SetCertificateKeyAlgorithm(cmapi.Ed25519KeyAlgorithm)}},
+	}
 
-	if err := wait.PollUntilContextTimeout(t.Context(), 1*time.Second, 10*time.Second, true, func(ctx context.Context) (bool, error) {
-		err := kubeClient.Get(ctx, types.NamespacedName{Name: certificate.Name, Namespace: certificate.Namespace}, certificate)
-		if err != nil {
-			return false, err
-		}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			certificate := cmgen.Certificate(
+				"test-cert-"+test.name,
+				append([]cmgen.CertificateModifier{
+					cmgen.SetCertificateNamespace(namespace),
+					cmgen.SetCertificateCommonName("test.com"),
+					cmgen.SetCertificateSecretName("test-cert-" + test.name),
+					cmgen.SetCertificateIssuer(v1.IssuerReference{
+						Group: "testing.cert-manager.io",
+						Kind:  "SimpleIssuer",
+						Name:  issuer.Name,
+					}),
+				}, test.modifiers...)...,
+			)
 
-		condition := cmutil.GetCertificateCondition(certificate, cmapi.CertificateConditionReady)
+			err := kubeClient.Create(t.Context(), certificate)
+			require.NoError(t, err)
 
-		return condition != nil && condition.Status == v1.ConditionTrue, nil
-	}); err != nil {
-		t.Fatal(err)
+			if err := wait.PollUntilContextTimeout(t.Context(), 1*time.Second, 10*time.Second, true, func(ctx context.Context) (bool, error) {
+				err := kubeClient.Get(ctx, types.NamespacedName{Name: certificate.Name, Namespace: certificate.Namespace}, certificate)
+				if err != nil {
+					return false, err
+				}
+
+				condition := cmutil.GetCertificateCondition(certificate, cmapi.CertificateConditionReady)
+
+				return condition != nil && condition.Status == v1.ConditionTrue, nil
+			}); err != nil {
+				t.Fatal(err)
+			}
+		})
 	}
 }
 
