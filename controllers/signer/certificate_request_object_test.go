@@ -18,6 +18,7 @@ package signer
 
 import (
 	"crypto"
+	"crypto/mldsa"
 	"crypto/rand"
 	"crypto/x509"
 	"crypto/x509/pkix"
@@ -38,7 +39,7 @@ const (
 )
 
 type testKeys struct {
-	rsa, ecdsa, ed25519 crypto.Signer
+	rsa, ecdsa, ed25519, mldsa crypto.Signer
 }
 
 func generateTestKeys(t *testing.T) testKeys {
@@ -50,8 +51,10 @@ func generateTestKeys(t *testing.T) testKeys {
 	require.NoError(t, err)
 	ed25519Key, err := pki.GenerateEd25519PrivateKey()
 	require.NoError(t, err)
+	mldsaKey, err := pki.GenerateMLDSAPrivateKey(mldsa.MLDSA44())
+	require.NoError(t, err)
 
-	return testKeys{rsa: rsaKey, ecdsa: ecdsaKey, ed25519: ed25519Key}
+	return testKeys{rsa: rsaKey, ecdsa: ecdsaKey, ed25519: ed25519Key, mldsa: mldsaKey}
 }
 
 // testCSR returns a PEM CSR for the key. If keyUsage is not nil, the CSR has a
@@ -88,7 +91,7 @@ func certificateDetails(csrPEM []byte, isCA bool, usages ...cmapi.KeyUsage) (Cer
 // CSR are accepted when the CertificateRequest requests no usages, and that the
 // certificate template keeps the encoded usages. The cases match
 // TestCertificateTemplateFromCertificateRequestDefaultKeyUsages in
-// cert-manager/cert-manager#9599, apart from ML-DSA.
+// cert-manager's pkg/util/pki.
 func TestCertificateRequestDefaultKeyUsages(t *testing.T) {
 	keys := generateTestKeys(t)
 
@@ -111,6 +114,11 @@ func TestCertificateRequestDefaultKeyUsages(t *testing.T) {
 			key:      keys.ed25519,
 			accepted: []x509.KeyUsage{digitalSignature, digitalSignature | keyEncipherment},
 			rejected: []x509.KeyUsage{keyEncipherment},
+		},
+		"ML-DSA": {
+			key:      keys.mldsa,
+			accepted: []x509.KeyUsage{digitalSignature},
+			rejected: []x509.KeyUsage{digitalSignature | keyEncipherment, keyEncipherment},
 		},
 	}
 
@@ -164,6 +172,7 @@ func TestCertificateRequestDefaultKeyUsagesWithoutExtension(t *testing.T) {
 		"RSA":     {key: keys.rsa, want: digitalSignature | keyEncipherment},
 		"ECDSA":   {key: keys.ecdsa, want: digitalSignature},
 		"Ed25519": {key: keys.ed25519, want: digitalSignature},
+		"ML-DSA":  {key: keys.mldsa, want: digitalSignature},
 	}
 
 	for name, test := range tests {
@@ -213,6 +222,12 @@ func TestCertificateRequestExplicitKeyUsages(t *testing.T) {
 			key:       keys.rsa,
 			usages:    []cmapi.KeyUsage{cmapi.UsageDigitalSignature},
 			wantUsage: digitalSignature,
+		},
+		"ML-DSA with digital signature and client auth": {
+			key:           keys.mldsa,
+			usages:        []cmapi.KeyUsage{cmapi.UsageDigitalSignature, cmapi.UsageClientAuth},
+			wantUsage:     digitalSignature,
+			wantExtUsages: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth},
 		},
 	}
 

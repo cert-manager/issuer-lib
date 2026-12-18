@@ -51,10 +51,10 @@ type CertificateRequestObject interface {
 // resource.
 //
 // If a CertificateRequest requests no usages, the default KeyUsage depends on
-// the public key in the CSR: digital signature for ECDSA and Ed25519 keys, and
-// digital signature and key encipherment for other keys, including ML-DSA
-// keys. A CSR which encodes exactly digital signature and key encipherment
-// (plus cert sign for a CA) keeps them, whatever its key.
+// the public key in the CSR: digital signature for ECDSA, Ed25519 and ML-DSA
+// keys, and digital signature and key encipherment for other keys. A CSR which
+// encodes exactly digital signature and key encipherment (plus cert sign for a
+// CA) keeps them, unless its key is an ML-DSA key.
 type CertificateDetails struct {
 	CSR         []byte
 	Duration    time.Duration
@@ -95,16 +95,7 @@ func CertificateRequestObjectFromCertificateRequest(cr *cmapi.CertificateRequest
 func (c *certificateRequestImpl) GetCertificateDetails() (CertificateDetails, error) {
 	duration := apiutil.DefaultCertDuration(c.Spec.Duration)
 
-	usages := c.Spec.Usages
-	if len(usages) == 0 {
-		var err error
-		usages, err = defaultKeyUsagesForCSR(c.Spec.Request, c.Spec.IsCA)
-		if err != nil {
-			return CertificateDetails{}, err
-		}
-	}
-
-	keyUsage, extKeyUsage, err := pki.KeyUsagesForCertificateOrCertificateRequest(usages, c.Spec.IsCA)
+	keyUsage, extKeyUsage, err := keyUsagesForCertificateRequest(c.Spec.Usages, c.Spec.IsCA, c.Spec.Request)
 	if err != nil {
 		return CertificateDetails{}, err
 	}
@@ -119,55 +110,35 @@ func (c *certificateRequestImpl) GetCertificateDetails() (CertificateDetails, er
 	}, nil
 }
 
-// defaultKeyUsagesForCSR returns the key usages for a CertificateRequest which
-// requests no usages. For RSA, ECDSA and Ed25519 keys it matches
-// pki.KeyUsagesForCSR, which cert-manager/cert-manager#9599 adds for
-// cert-manager's webhook and CA issuer, and which can replace it once
-// issuer-lib depends on a cert-manager release that has it:
+// keyUsagesForCertificateRequest returns the key usages for a
+// CertificateRequest. If it requests no usages, they are chosen by
+// pki.KeyUsagesForCSR, as in cert-manager's webhook and its CA and SelfSigned
+// issuers:
 //
-//   - ECDSA and Ed25519 keys default to digital signature alone. RFC 8813
-//     Section 3 forbids key encipherment for ECDSA keys, and RFC 8410 Section 5
-//     doesn't allow it for Ed25519 keys.
+//   - ECDSA, Ed25519 and ML-DSA keys default to digital signature alone. Key
+//     encipherment is forbidden for ECDSA keys by RFC 8813 Section 3 and for
+//     ML-DSA keys by RFC 9881 Section 5, and RFC 8410 Section 5 doesn't allow
+//     it for Ed25519 keys.
 //   - Other keys default to cmapi.DefaultKeyUsages: digital signature and key
-//     encipherment. This includes ML-DSA keys, which pki.KeyUsagesForCSR
-//     defaults to digital signature alone.
-//   - A CSR which encodes exactly cmapi.DefaultKeyUsages keeps them, whatever
-//     its key. Older clients, such as cert-manager v1.21 and earlier, encode
-//     those usages for every key, and their requests must remain valid.
-func defaultKeyUsagesForCSR(csrPEM []byte, isCA bool) ([]cmapi.KeyUsage, error) {
+//     encipherment.
+//   - A CSR which encodes exactly cmapi.DefaultKeyUsages keeps them, unless its
+//     key is an ML-DSA key. Older clients, such as cert-manager v1.21 and
+//     earlier, encode those usages for every key, and their requests must
+//     remain valid.
+//
+// The CSR is only decoded when the CertificateRequest requests no usages,
+// because only then does it change the result.
+func keyUsagesForCertificateRequest(usages []cmapi.KeyUsage, isCA bool, csrPEM []byte) (x509.KeyUsage, []x509.ExtKeyUsage, error) {
+	if len(usages) > 0 {
+		return pki.KeyUsagesForPublicKeyAlgorithm(usages, isCA, x509.UnknownPublicKeyAlgorithm)
+	}
+
 	csr, err := pki.DecodeX509CertificateRequestBytes(csrPEM)
 	if err != nil {
-		return nil, fmt.Errorf("failed to decode the CSR to choose the default key usages: %w", err)
+		return 0, nil, fmt.Errorf("failed to decode the CSR to choose the default key usages: %w", err)
 	}
 
-	if csr.PublicKeyAlgorithm != x509.ECDSA && csr.PublicKeyAlgorithm != x509.Ed25519 {
-		return cmapi.DefaultKeyUsages(), nil
-	}
-
-	if csrEncodesDefaultKeyUsages(csr, isCA) {
-		return cmapi.DefaultKeyUsages(), nil
-	}
-
-	return []cmapi.KeyUsage{cmapi.UsageDigitalSignature}, nil
-}
-
-// csrEncodesDefaultKeyUsages reports whether the CSR has a key usage extension
-// which encodes exactly cmapi.DefaultKeyUsages, plus cert sign if isCA is true.
-func csrEncodesDefaultKeyUsages(csr *x509.CertificateRequest, isCA bool) bool {
-	want, _, err := pki.KeyUsagesForCertificateOrCertificateRequest(cmapi.DefaultKeyUsages(), isCA)
-	if err != nil {
-		return false
-	}
-
-	for _, ext := range csr.Extensions {
-		if !ext.Id.Equal(pki.OIDExtensionKeyUsage) {
-			continue
-		}
-		got, err := pki.UnmarshalKeyUsage(ext.Value)
-		return err == nil && got == want
-	}
-
-	return false
+	return pki.KeyUsagesForCSR(nil, isCA, csr)
 }
 
 func (c *certificateRequestImpl) GetConditions() []metav1.Condition {
