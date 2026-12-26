@@ -225,8 +225,13 @@ func (r *RequestController) reconcileStatusPatch(
 	}
 
 	// Get the Issuer before the first status write, so that a Request for an
-	// ignored Issuer is left untouched. A get error is handled further down.
+	// ignored Issuer is left untouched.
 	issuerErr := r.Client.Get(ctx, issuerName, kubeutil.ObjectForIssuer(issuerObject))
+	// A failed Get cannot tell whether the Issuer is ignored, so write nothing.
+	if issuerErr != nil && !apierrors.IsNotFound(issuerErr) {
+		logger.V(1).Error(issuerErr, "Unexpected error while getting Issuer")
+		return result, nil, fmt.Errorf("unexpected get error: %v", issuerErr) // requeue with backoff
+	}
 	if issuerErr == nil && r.IgnoreIssuer != nil {
 		ignore, err := r.IgnoreIssuer(ctx, issuerObject)
 		if err != nil {
@@ -264,12 +269,6 @@ func (r *RequestController) reconcileStatusPatch(
 		statusPatch.SetWaitingForIssuerExist(issuerErr)
 
 		return result, statusPatch, nil // apply patch, done
-	} else if issuerErr != nil {
-		logger.V(1).Error(issuerErr, "Unexpected error while getting Issuer")
-
-		statusPatch.SetUnexpectedError(issuerErr)
-
-		return result, nil, fmt.Errorf("unexpected get error: %v", issuerErr) // requeue with backoff
 	}
 
 	if r.authorizeRequest != nil {
