@@ -40,11 +40,11 @@ type Sign func(ctx context.Context, cr CertificateRequestObject, issuerObject v1
 type Check func(ctx context.Context, issuerObject v1alpha1.Issuer) error
 
 // IgnoreIssuer is an optional function that can prevent the issuer controllers from
-// reconciling an issuer resource. By default, the controllers will reconcile all
-// issuer resources that match the owned types.
-// This function will be called by the issuer reconcile loops for each type that matches
-// the owned types. If the function returns true, the controller will not reconcile the
-// issuer resource.
+// reconciling an issuer resource, and the CertificateRequest and Kubernetes CSR
+// controllers from reconciling requests that reference it. By default, the controllers
+// will reconcile all issuer resources that match the owned types.
+// If the function returns true, neither the issuer nor its requests are written to.
+// It cannot be called for a request whose issuer does not exist.
 type IgnoreIssuer func(
 	ctx context.Context,
 	issuerObject v1alpha1.Issuer,

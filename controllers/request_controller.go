@@ -224,6 +224,27 @@ func (r *RequestController) reconcileStatusPatch(
 		}
 	}
 
+	// Get the Issuer before the first status write, so that a Request for an
+	// ignored Issuer is left untouched.
+	issuerErr := r.Client.Get(ctx, issuerName, kubeutil.ObjectForIssuer(issuerObject))
+	// A failed Get cannot tell whether the Issuer is ignored, so write nothing.
+	if issuerErr != nil && !apierrors.IsNotFound(issuerErr) {
+		logger.V(1).Error(issuerErr, "Unexpected error while getting Issuer")
+		return result, nil, fmt.Errorf("unexpected get error: %v", issuerErr) // requeue with backoff
+	}
+	if issuerErr == nil && r.IgnoreIssuer != nil {
+		ignore, err := r.IgnoreIssuer(ctx, issuerObject)
+		if err != nil {
+			logger.V(1).Error(err, "Unexpected error while checking if Request should be ignored")
+			return result, nil, fmt.Errorf("failed to check if Request should be ignored: %v", err) // requeue with backoff
+		}
+
+		if ignore {
+			logger.V(1).Info("Ignoring Request")
+			return result, nil, nil // done
+		}
+	}
+
 	// We now have a Request that belongs to us so we are responsible
 	// for updating its Status.
 	statusPatch := requestObjectHelper.NewPatch(
@@ -243,30 +264,11 @@ func (r *RequestController) reconcileStatusPatch(
 		return result, statusPatch, nil // apply patch, done
 	}
 
-	if err := r.Client.Get(ctx, issuerName, kubeutil.ObjectForIssuer(issuerObject)); err != nil && apierrors.IsNotFound(err) {
+	if apierrors.IsNotFound(issuerErr) {
 		logger.V(1).Info("Issuer not found. Waiting for it to be created")
-		statusPatch.SetWaitingForIssuerExist(err)
+		statusPatch.SetWaitingForIssuerExist(issuerErr)
 
 		return result, statusPatch, nil // apply patch, done
-	} else if err != nil {
-		logger.V(1).Error(err, "Unexpected error while getting Issuer")
-
-		statusPatch.SetUnexpectedError(err)
-
-		return result, nil, fmt.Errorf("unexpected get error: %v", err) // requeue with backoff
-	}
-
-	if r.IgnoreIssuer != nil {
-		ignore, err := r.IgnoreIssuer(ctx, issuerObject)
-		if err != nil {
-			logger.V(1).Error(err, "Unexpected error while checking if Request should be ignored")
-			return result, nil, fmt.Errorf("failed to check if Request should be ignored: %v", err) // requeue with backoff
-		}
-
-		if ignore {
-			logger.V(1).Info("Ignoring Request")
-			return result, nil, nil // done
-		}
 	}
 
 	if r.authorizeRequest != nil {

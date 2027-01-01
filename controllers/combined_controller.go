@@ -49,8 +49,8 @@ type CombinedController struct {
 	// IgnoreCertificateRequest is an optional function that can prevent the CertificateRequest
 	// and Kubernetes CSR controllers from reconciling a CertificateRequest resource.
 	signer.IgnoreCertificateRequest
-	// IgnoreIssuer is an optional function that can prevent the issuer controllers from
-	// reconciling an issuer resource.
+	// IgnoreIssuer is an optional function that can prevent the controllers from
+	// reconciling an issuer resource and the requests that reference it.
 	signer.IgnoreIssuer
 
 	// EventRecorder is used for creating Kubernetes events on resources.
