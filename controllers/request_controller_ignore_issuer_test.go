@@ -122,7 +122,7 @@ func TestRequestIsNotPatchedWhenIssuerGetFails(t *testing.T) {
 			FieldOwner:       "test",
 			MaxRetryDuration: time.Minute,
 			EventSource:      kubeutil.NewEventStore(),
-			Client:           fake.NewClientBuilder().WithScheme(scheme).WithObjects(issuer, cr).WithInterceptorFuncs(interceptor.Funcs{
+			Client: fake.NewClientBuilder().WithScheme(scheme).WithObjects(issuer, cr).WithInterceptorFuncs(interceptor.Funcs{
 				Get: func(ctx context.Context, c client.WithWatch, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
 					if _, isIssuer := obj.(*api.TestIssuer); isIssuer {
 						return errors.New("get failed")
@@ -130,8 +130,8 @@ func TestRequestIsNotPatchedWhenIssuerGetFails(t *testing.T) {
 					return c.Get(ctx, key, obj, opts...)
 				},
 			}).Build(),
-			EventRecorder:    recorder,
-			Clock:            clocktesting.NewFakeClock(randomTime()),
+			EventRecorder: recorder,
+			Clock:         clocktesting.NewFakeClock(randomTime()),
 			IgnoreIssuer: func(context.Context, v1alpha1.Issuer) (bool, error) {
 				return true, nil
 			},
